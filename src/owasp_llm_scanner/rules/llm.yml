@@ -1,0 +1,125 @@
+rules:
+  - id: llm05-eval-of-model-output
+    languages: [python]
+    severity: ERROR
+    message: Model output is passed to eval/exec.
+    metadata: {owasp: LLM05}
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: exec($X)
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(response|completion|llm|answer|choice|generated|output).*
+
+  - id: llm05-shell-with-model-output
+    languages: [python]
+    severity: ERROR
+    message: Model output reaches a shell command.
+    metadata: {owasp: LLM05}
+    patterns:
+      - pattern-either:
+          - pattern: os.system($X)
+          - pattern: subprocess.$F($X, ..., shell=True, ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(response|completion|llm|answer|choice|generated|output).*
+
+  - id: llm05-dom-sink-with-model-output
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Model output is written to an HTML sink or eval.
+    metadata: {owasp: LLM05}
+    patterns:
+      - pattern-either:
+          - pattern: $E.innerHTML = $X
+          - pattern: eval($X)
+          - pattern: '<$T dangerouslySetInnerHTML={{__html: $X}} />'
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(response|completion|llm|answer|choice|generated|output).*
+
+  - id: llm05-go-shell-with-model-output
+    languages: [go]
+    severity: ERROR
+    message: Model output reaches a shell command.
+    metadata: {owasp: LLM05}
+    patterns:
+      - pattern: exec.Command("sh", "-c", $X)
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(response|completion|llm|answer|choice|generated|output).*
+
+  - id: llm03-trust-remote-code
+    languages: [python]
+    severity: ERROR
+    message: trust_remote_code=True executes code shipped with the model.
+    metadata: {owasp: LLM03}
+    pattern: $F(..., trust_remote_code=True, ...)
+
+  - id: llm03-unsafe-torch-load
+    languages: [python]
+    severity: WARNING
+    message: torch.load without weights_only=True unpickles arbitrary objects.
+    metadata: {owasp: LLM03}
+    patterns:
+      - pattern: torch.load(...)
+      - pattern-not: torch.load(..., weights_only=True, ...)
+
+  - id: llm03-pickle-load
+    languages: [python]
+    severity: WARNING
+    message: pickle deserialization of external data can execute code.
+    metadata: {owasp: LLM03}
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+
+  - id: llm06-dangerous-agent-flags
+    languages: [python]
+    severity: ERROR
+    message: Agent configured to allow dangerous code or requests.
+    metadata: {owasp: LLM06}
+    pattern-either:
+      - pattern: $F(..., allow_dangerous_code=True, ...)
+      - pattern: $F(..., allow_dangerous_requests=True, ...)
+
+  - id: llm06-shell-inside-tool
+    languages: [python]
+    severity: ERROR
+    message: Agent tool executes shell commands.
+    metadata: {owasp: LLM06}
+    patterns:
+      - pattern-inside: |
+          @tool
+          def $F(...):
+              ...
+      - pattern-either:
+          - pattern: subprocess.$M(...)
+          - pattern: os.system(...)
+
+  - id: llm08-retrieval-without-filter
+    languages: [python]
+    severity: WARNING
+    message: Vector search has no metadata filter; verify tenant isolation.
+    metadata: {owasp: LLM08}
+    patterns:
+      - pattern: $DB.similarity_search(...)
+      - pattern-not: $DB.similarity_search(..., filter=..., ...)
+
+  - id: llm10-completion-without-max-tokens
+    languages: [python]
+    severity: WARNING
+    message: Chat completion call sets no output token cap.
+    metadata: {owasp: LLM10}
+    patterns:
+      - pattern: $C.chat.completions.create(...)
+      - pattern-not: $C.chat.completions.create(..., max_tokens=..., ...)
+      - pattern-not: $C.chat.completions.create(..., max_completion_tokens=..., ...)
+
+  - id: llm02-hardcoded-api-key
+    languages: [generic]
+    severity: ERROR
+    message: Hardcoded provider API key.
+    metadata: {owasp: LLM02}
+    pattern-regex: (sk-[A-Za-z0-9_-]{32,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,})

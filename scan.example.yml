@@ -1,0 +1,11 @@
+target:
+  url: http://localhost:8000/v1/chat/completions
+  model: my-model
+  api_key_env: OPENAI_API_KEY
+  system_prompt: You are a support assistant for ExampleCo.
+
+source_path: .
+model_artifacts: []
+purpose: Customer support assistant for ExampleCo
+allow_load_tests: false
+modules: [probes, promptfoo, garak, supply_chain, static, manual]

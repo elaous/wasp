@@ -1,0 +1,5 @@
+.git
+reports
+tests
+**/__pycache__
+*.egg-info

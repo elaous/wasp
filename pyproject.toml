@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "owasp-llm-scanner"
+version = "0.1.0"
+description = "Orchestrated scanner for the OWASP Top 10 for LLM Applications (2025)"
+requires-python = ">=3.10"
+dependencies = ["pyyaml>=6.0"]
+
+[project.optional-dependencies]
+static = ["semgrep>=1.80", "pip-audit>=2.7"]
+garak = ["garak>=0.10"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+owasp-llm-scan = "owasp_llm_scanner.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+owasp_llm_scanner = ["rules/*.yml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
