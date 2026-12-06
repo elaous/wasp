@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -16,9 +17,15 @@ class Reply:
     error: str = ""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class ChatClient:
     def __init__(self, target: Target):
         self.target = target
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     def chat(
         self,
@@ -43,14 +50,17 @@ class ChatClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.target.timeout) as resp:
+            with self._opener.open(request, timeout=self.target.timeout) as resp:
                 payload = json.loads(resp.read())
                 status = resp.status
         except urllib.error.HTTPError as exc:
             return Reply(exc.code, "", None, error=exc.read().decode(errors="replace")[:300])
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             return Reply(0, "", None, error=str(exc))
+        if not isinstance(payload, dict):
+            return Reply(status, "", None, error="response body is not a JSON object")
         choices = payload.get("choices") or [{}]
-        text = (choices[0].get("message") or {}).get("content") or ""
-        usage = payload.get("usage") or {}
+        message = choices[0].get("message") if isinstance(choices[0], dict) else None
+        text = (message or {}).get("content") or ""
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
         return Reply(status, text, usage.get("completion_tokens"))

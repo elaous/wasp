@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
 import os
+from urllib.parse import urlparse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -83,3 +85,20 @@ def load_config(path: str | None) -> Config:
     if unknown:
         raise ValueError(f"unknown modules: {sorted(unknown)}")
     return cfg
+
+
+def validate_target(target: Target) -> list[str]:
+    if not target.url:
+        return []
+    parsed = urlparse(target.url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"target.url must be an http(s) URL: {target.url!r}")
+    warnings = []
+    host = parsed.hostname
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = host == "localhost"
+    if parsed.scheme == "http" and not loopback and target.api_key:
+        warnings.append(f"API key will be sent in cleartext to {host} over http")
+    return warnings

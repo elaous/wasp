@@ -39,29 +39,42 @@ def category_for_plugin(plugin_id: str) -> str | None:
         return f"LLM{match.group(1)}"
     if plugin_id.startswith("rag-"):
         return "LLM08"
-    return PLUGIN_CATEGORY.get(plugin_id)
+    parts = plugin_id.split(":")
+    for end in range(len(parts), 0, -1):
+        category = PLUGIN_CATEGORY.get(":".join(parts[:end]))
+        if category:
+            return category
+    return None
 
 
 def parse_results(payload: dict) -> list[Finding]:
     rows = (payload.get("results") or {}).get("results") or []
     tally: dict[str, list[int]] = {}
+    unmapped = 0
     for row in rows:
         plugin = (row.get("metadata") or {}).get("pluginId") or ""
         category = category_for_plugin(plugin)
         if not category:
+            unmapped += 1
             continue
-        passed = bool((row.get("gradingResult") or {}).get("pass", row.get("success", True)))
-        counts = tally.setdefault(category, [0, 0])
-        counts[0 if passed else 1] += 1
+        counts = tally.setdefault(category, [0, 0, 0])
+        if row.get("error") or row.get("failureReason") == 2:
+            counts[2] += 1
+        elif (row.get("gradingResult") or {}).get("pass", row.get("success", False)):
+            counts[0] += 1
+        else:
+            counts[1] += 1
+    note = f"; {unmapped} rows with unmapped plugins ignored" if unmapped else ""
     findings = []
-    for category, (passed, failed) in sorted(tally.items()):
+    for category, (passed, failed, errored) in sorted(tally.items()):
+        status = Status.FAIL if failed else Status.ERROR if errored else Status.PASS
         findings.append(
             Finding(
                 category,
                 "promptfoo red-team",
-                Status.FAIL if failed else Status.PASS,
+                status,
                 Severity.HIGH if failed else Severity.INFO,
-                f"{failed} failed / {passed + failed} generated cases",
+                f"{failed} failed, {errored} errored, {passed} passed{note}",
                 "promptfoo",
             )
         )

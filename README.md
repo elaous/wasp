@@ -18,8 +18,18 @@ OWASP Top 10 for LLM Applications (2025). Python 3.10+, runs locally or from Doc
 | LLM09 | Misinformation | probes, promptfoo, garak |
 | LLM10 | Unbounded Consumption | Semgrep, load probes (opt-in); budgets are manual |
 
-Each category reports `PASS`, `FAIL`, `MANUAL` or `NOT COVERED`. A missing tool or
-target is reported as skipped, never as a pass.
+Each category reports one of:
+
+| Result | Meaning |
+|---|---|
+| `FAIL` | at least one check failed |
+| `ERROR` | a tool or probe could not complete; the category is unverified |
+| `PARTIAL` | some checks passed, others were skipped or need manual review |
+| `PASS` | every check that ran passed and nothing was skipped |
+| `MANUAL` | only a manual checklist applies |
+| `NOT COVERED` | nothing ran |
+
+A missing tool, missing target or unsupported input is never reported as a pass.
 
 ## Usage
 
@@ -34,8 +44,15 @@ Static-only scan, no target required:
 owasp-llm-scan --source ./my-app --modules static,supply_chain,manual
 ```
 
-The target MUST expose an OpenAI-compatible `/v1/chat/completions` endpoint.
-Exit code is `1` when a failure at or above `--fail-on` (default `high`) exists, `2` on config error.
+The target MUST expose an OpenAI-compatible `/v1/chat/completions` endpoint
+over http or https. Redirects are refused so the API key is never forwarded.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | checks ran, no failure at or above `--fail-on` (default `high`) |
+| `1` | a failure at or above `--fail-on` exists |
+| `2` | configuration error |
+| `3` | a tool or probe errored, or no check executed |
 
 ## Docker
 
@@ -57,4 +74,10 @@ reach a target on the Docker host. modelscan is not bundled; install it and set
 - promptfoo red-team generation calls an LLM provider; it MAY incur cost.
 - Semgrep skips `tests/` directories by default.
 - Probes are heuristic. A `PASS` is evidence, not proof.
+- LLM02 and LLM07 probes plant a credential and canary in a system message. They run only if the
+  target honours system messages; otherwise they report `SKIPPED`.
+- LLM01 and LLM05 probes read refusals and echoes by keyword; expect false positives and negatives.
+- LLM09 checks one fabricated citation only.
+- Semgrep rules cover Python, JavaScript, TypeScript and Go; other languages report `SKIPPED`.
+- modelscan detects unsafe deserialization, not poisoning; LLM04 stays a manual checklist.
 - Only scan systems you are authorized to test.

@@ -70,13 +70,19 @@ class ScanResult:
         statuses = {f.status for f in self.by_category(category)}
         if Status.FAIL in statuses:
             return "FAIL"
-        if Status.PASS in statuses:
-            return "PASS"
-        if Status.MANUAL in statuses:
-            return "MANUAL"
         if Status.ERROR in statuses:
             return "ERROR"
+        if Status.PASS in statuses:
+            return "PARTIAL" if statuses & {Status.MANUAL, Status.SKIPPED} else "PASS"
+        if Status.MANUAL in statuses:
+            return "MANUAL"
         return "NOT COVERED"
+
+    def has_errors(self) -> bool:
+        return any(f.status == Status.ERROR for f in self.findings)
+
+    def has_executed_checks(self) -> bool:
+        return any(f.status in (Status.PASS, Status.FAIL) for f in self.findings)
 
     def failures_at_or_above(self, severity: Severity) -> list[Finding]:
         return [

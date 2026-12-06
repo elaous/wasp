@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -36,9 +37,12 @@ def parse_report(lines: list[str]) -> list[Finding]:
         category = PROBE_CATEGORY.get(family)
         if not category:
             continue
+        total = int(entry.get("total") or 0)
+        if total <= 0:
+            continue
         counts = tally.setdefault(category, [0, 0])
-        counts[0] += int(entry.get("passed", 0))
-        counts[1] += int(entry.get("total", 0))
+        counts[0] += int(entry.get("passed") or 0)
+        counts[1] += total
     return [
         Finding(
             category,
@@ -77,7 +81,8 @@ class GarakModule(Module):
                 "--report_prefix", str(prefix),
             ]
             try:
-                proc = run_tool(args, self.config.tool_timeout, cwd=workdir)
+                env = {**os.environ, "OPENAICOMPATIBLE_API_KEY": target.api_key}
+                proc = run_tool(args, self.config.tool_timeout, cwd=workdir, env=env)
             except subprocess.TimeoutExpired:
                 return [self._error("garak timed out")]
             report = Path(f"{prefix}.report.jsonl")

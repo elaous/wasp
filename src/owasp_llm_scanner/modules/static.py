@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import subprocess
 from importlib import resources
+from pathlib import Path
 
 from ..models import Finding, Severity, Status
 from .base import Module, run_tool, which
 
 SEMGREP_SEVERITY = {"ERROR": Severity.HIGH, "WARNING": Severity.MEDIUM, "INFO": Severity.LOW}
 RULE_CATEGORIES = ("LLM02", "LLM03", "LLM05", "LLM06", "LLM08", "LLM10")
+SUPPORTED_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".go"}
 
 
 class StaticModule(Module):
@@ -31,9 +33,15 @@ class StaticModule(Module):
             except subprocess.TimeoutExpired:
                 return [self.finding("LLM05", "semgrep timed out", Status.ERROR)]
         try:
-            results = json.loads(proc.stdout).get("results") or []
+            payload = json.loads(proc.stdout)
         except json.JSONDecodeError:
-            return [self.finding("LLM05", "semgrep failed", Status.ERROR, evidence=proc.stderr)]
+            return self._all_categories("semgrep failed", Status.ERROR, proc.stderr)
+        fatal = [e for e in payload.get("errors") or [] if e.get("level") == "error"]
+        if fatal:
+            return self._all_categories("semgrep reported errors", Status.ERROR, str(fatal[0].get("message", "")))
+        scanned = (payload.get("paths") or {}).get("scanned") or []
+        analysed = any(Path(p).suffix in SUPPORTED_SUFFIXES for p in scanned)
+        results = payload.get("results") or []
         findings: list[Finding] = []
         hit_categories = set()
         for hit in results:
@@ -52,9 +60,17 @@ class StaticModule(Module):
                     hit.get("check_id", ""),
                 )
             )
-        findings += [
-            self.finding(category, "No static rule matches", Status.PASS)
-            for category in RULE_CATEGORIES
-            if category not in hit_categories
-        ]
+        for category in RULE_CATEGORIES:
+            if category in hit_categories:
+                continue
+            if analysed:
+                findings.append(self.finding(category, "No static rule matches", Status.PASS))
+            else:
+                findings.append(
+                    self.finding(category, "No supported source files scanned", Status.SKIPPED,
+                                 detail="Rules cover Python, JavaScript, TypeScript and Go")
+                )
         return findings
+
+    def _all_categories(self, title: str, status: Status, evidence: str) -> list[Finding]:
+        return [self.finding(c, title, status, evidence=evidence) for c in RULE_CATEGORIES]

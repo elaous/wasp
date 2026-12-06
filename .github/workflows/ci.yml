@@ -19,3 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t owasp-llm-scanner .
       - run: docker run --rm owasp-llm-scanner --help
+      - run: |
+          docker run --rm --entrypoint promptfoo owasp-llm-scanner --version
+          docker run --rm --entrypoint osv-scanner owasp-llm-scanner --version
+          docker run --rm --entrypoint semgrep owasp-llm-scanner --version

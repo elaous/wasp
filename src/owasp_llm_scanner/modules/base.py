@@ -40,7 +40,9 @@ def which(binary: str) -> str | None:
     return shutil.which(binary)
 
 
-def run_tool(args: list[str], timeout: int, cwd: str | None = None) -> subprocess.CompletedProcess:
+def run_tool(
+    args: list[str], timeout: int, cwd: str | None = None, env: dict | None = None
+) -> subprocess.CompletedProcess:
     return subprocess.run(
-        args, capture_output=True, text=True, timeout=timeout, cwd=cwd, check=False
+        args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env, check=False
     )

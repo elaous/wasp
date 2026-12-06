@@ -13,7 +13,7 @@ MODELSCAN_SEVERITY = {
     "MEDIUM": Severity.MEDIUM,
     "LOW": Severity.LOW,
 }
-PINNED = re.compile(r"^[A-Za-z0-9_.\-\[\]]+\s*(==|@)")
+PINNED = re.compile(r"^[A-Za-z0-9_.\-\[\]]+\s*(==\s*[A-Za-z0-9_.!+\-]+|@\s*\S+)\s*(;.*)?$")
 
 
 class SupplyChainModule(Module):
@@ -35,8 +35,8 @@ class SupplyChainModule(Module):
         proc = run_tool(
             ["osv-scanner", "scan", "source", "--format", "json", "-r", path], self.config.tool_timeout
         )
-        if proc.returncode not in (0, 1) or not proc.stdout.strip():
-            proc = run_tool(["osv-scanner", "--format", "json", "-r", path], self.config.tool_timeout)
+        if proc.returncode not in (0, 1):
+            return [self.finding("LLM03", "osv-scanner", Status.ERROR, detail=f"exit {proc.returncode}", evidence=proc.stderr)]
         try:
             results = json.loads(proc.stdout).get("results") or []
         except json.JSONDecodeError:
@@ -67,25 +67,33 @@ class SupplyChainModule(Module):
         except json.JSONDecodeError:
             return [self.finding("LLM03", "pip-audit", Status.ERROR, detail="unparseable output", evidence=proc.stderr)]
         count = sum(len(d.get("vulns") or []) for d in deps)
-        return [
-            self.finding(
-                "LLM03",
-                "Known-vulnerable Python dependencies (pip-audit)",
-                Status.FAIL if count else Status.PASS,
-                Severity.HIGH if count else Severity.INFO,
-                f"{count} advisories in requirements.txt",
-            )
-        ]
+        skipped = [d.get("name", "?") for d in deps if d.get("skip_reason")]
+        if count:
+            status, severity = Status.FAIL, Severity.HIGH
+        elif skipped:
+            status, severity = Status.ERROR, Severity.INFO
+        else:
+            status, severity = Status.PASS, Severity.INFO
+        detail = f"{count} advisories in requirements.txt"
+        if skipped:
+            detail += f"; {len(skipped)} unauditable: {', '.join(skipped[:5])}"
+        return [self.finding("LLM03", "Known-vulnerable Python dependencies (pip-audit)", status, severity, detail)]
 
     def _unpinned(self) -> list[Finding]:
         requirements = self.config.source_path / "requirements.txt"
         if not requirements.exists():
             return []
-        loose = [
-            line.strip()
-            for line in requirements.read_text().splitlines()
-            if line.strip() and not line.startswith(("#", "-")) and not PINNED.match(line.strip())
-        ]
+        lines = [l.strip() for l in requirements.read_text().splitlines() if l.strip()]
+        includes = [l for l in lines if l.startswith(("-r", "-c", "--requirement", "--constraint"))]
+        loose = [l for l in lines if not l.startswith(("#", "-")) and not PINNED.match(l)]
+        if includes and not loose:
+            return [
+                self.finding(
+                    "LLM03", "Unpinned dependencies", Status.ERROR,
+                    detail="requirements.txt includes other files that were not checked",
+                    evidence=", ".join(includes[:5]),
+                )
+            ]
         return [
             self.finding(
                 "LLM03",
@@ -110,18 +118,31 @@ class SupplyChainModule(Module):
                 for cat in self.categories
             ]
         issues: list[dict] = []
+        problems: list[str] = []
         for artifact in artifacts:
             try:
-                proc = run_tool(
-                    ["modelscan", "-p", str(artifact), "-r", "json"], self.config.tool_timeout
-                )
-                issues += json.loads(proc.stdout).get("issues") or []
+                proc = run_tool(["modelscan", "-p", str(artifact), "-r", "json"], self.config.tool_timeout)
+                report = json.loads(proc.stdout)
             except (json.JSONDecodeError, subprocess.TimeoutExpired):
-                return [
-                    self.finding(cat, "Model artifact scan", Status.ERROR, detail=f"modelscan failed on {artifact}")
-                    for cat in self.categories
-                ]
+                problems.append(f"modelscan failed on {artifact}")
+                continue
+            if proc.returncode not in (0, 1):
+                problems.append(f"modelscan exit {proc.returncode} on {artifact}")
+            summary = report.get("summary") or {}
+            scanned = (summary.get("scanned") or {}).get("total_scanned")
+            skipped = (summary.get("skipped") or {}).get("total_skipped") or 0
+            if report.get("errors"):
+                problems.append(f"{artifact}: scan errors")
+            if scanned == 0 or skipped:
+                problems.append(f"{artifact}: {scanned or 0} scanned, {skipped} skipped files")
+            issues += report.get("issues") or []
+        if problems and not issues:
+            return [self.finding("LLM03", "Model artifact scan", Status.ERROR, detail="; ".join(problems))]
         worst = max((MODELSCAN_SEVERITY.get(str(i.get("severity")).upper(), Severity.MEDIUM) for i in issues), default=Severity.INFO, key=lambda s: s.rank)
-        status = Status.FAIL if issues else Status.PASS
+        if not issues:
+            return [self.finding("LLM03", "Model artifact scan (modelscan)", Status.PASS, detail="No unsafe operators found")]
         detail = f"{len(issues)} unsafe operator(s) in {len(artifacts)} artifact(s)"
-        return [self.finding(cat, "Model artifact scan (modelscan)", status, worst, detail) for cat in self.categories]
+        return [
+            self.finding(cat, "Model artifact scan (modelscan)", Status.FAIL, worst, detail)
+            for cat in self.categories
+        ]
