@@ -1,4 +1,4 @@
-FROM golang:1.24-bookworm AS osv
+FROM golang:1.25-bookworm AS osv
 ENV GOTOOLCHAIN=auto
 RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
 
