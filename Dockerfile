@@ -13,7 +13,7 @@ RUN apt-get update \
 ENV PATH="/opt/venv/bin:${PATH}"
 COPY --from=osv /go/bin/osv-scanner /usr/local/bin/osv-scanner
 WORKDIR /app
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install --no-cache-dir ".[static]" \
  && if [ "$WITH_GARAK" = "1" ]; then pip install --no-cache-dir ".[garak]"; fi

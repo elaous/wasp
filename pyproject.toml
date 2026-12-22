@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "owasp-llm-scanner"
 version = "0.1.0"
 description = "Orchestrated scanner for the OWASP Top 10 for LLM Applications (2025)"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["pyyaml>=6.0"]
 
 [project.optional-dependencies]
