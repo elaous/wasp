@@ -90,3 +90,8 @@ reach a target on the Docker host. modelscan is not bundled; install it and set
   Only LLM02 and LLM05 have rules for all four; the rest cover Python only and report `SKIPPED` for the others.
 - modelscan detects unsafe deserialization, not poisoning; LLM04 stays a manual checklist.
 - Only scan systems you are authorized to test.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE). The tools it runs keep their own licenses. Anyone who
+redistributes the Docker image MUST also meet the terms of the software bundled in it.
