@@ -13,7 +13,46 @@ MODELSCAN_SEVERITY = {
     "MEDIUM": Severity.MEDIUM,
     "LOW": Severity.LOW,
 }
-PINNED = re.compile(r"^[A-Za-z0-9_.\-\[\]]+\s*(==\s*[A-Za-z0-9_.!+\-]+|@\s*\S+)\s*(;.*)?$")
+OSV_NO_PACKAGES_FOUND = 128
+PINNED_VERSION = re.compile(r"^[A-Za-z0-9_.\-]+\s*(\[[^\]]*\])?\s*={2,3}\s*[A-Za-z0-9_.!+\-]+\s*(;.*)?$")
+DIRECT_REFERENCE = re.compile(r"^(?:[A-Za-z0-9_.\-]+\s*(?:\[[^\]]*\])?\s*@\s*)?((?:[a-z]+\+)?[a-z]+://\S+)\s*(;.*)?$")
+VCS_COMMIT = re.compile(r"@[0-9a-f]{40}(#.*)?$")
+COMMENT = re.compile(r"(^|\s+)#.*$")
+REQUIREMENT_OPTIONS = re.compile(r"\s--\S.*$")
+EDITABLE = re.compile(r"^(?:-e|--editable)[\s=]+")
+
+
+def requirement_lines(text: str) -> list[str]:
+    """Joins continuations as pip does: a comment line always ends one."""
+    joined, pending = [], ""
+    for line in text.splitlines():
+        is_comment = line.lstrip().startswith("#")
+        if line.endswith("\\") and not is_comment:
+            pending += line[:-1] + " "
+            continue
+        joined.append(pending + (" " if is_comment else "") + line)
+        pending = ""
+    joined.append(pending)
+    return [line for line in (COMMENT.sub("", j).strip() for j in joined) if line]
+
+
+def is_pinned(requirement: str) -> bool:
+    requirement = REQUIREMENT_OPTIONS.sub("", requirement).strip()
+    reference = DIRECT_REFERENCE.match(requirement)
+    if reference:
+        url = reference.group(1)
+        is_vcs = "+" in url.split("://", 1)[0]
+        return not is_vcs or bool(VCS_COMMIT.search(url))
+    return bool(PINNED_VERSION.match(requirement))
+
+
+def checkable_requirement(line: str) -> str | None:
+    """None for pip options and local editable installs, which have no version."""
+    editable = EDITABLE.match(line)
+    if editable:
+        target = line[editable.end():]
+        return target if "://" in target else None
+    return None if line.startswith("-") else line
 
 
 class SupplyChainModule(Module):
@@ -22,10 +61,16 @@ class SupplyChainModule(Module):
 
     def run(self) -> list[Finding]:
         findings = []
-        findings += self._osv()
-        findings += self._pip_audit()
-        findings += self._unpinned()
-        findings += self._modelscan()
+        for title, check in (
+            ("osv-scanner", self._osv),
+            ("pip-audit", self._pip_audit),
+            ("Unpinned dependencies", self._unpinned),
+            ("Model artifact scan", self._modelscan),
+        ):
+            try:
+                findings += check()
+            except subprocess.TimeoutExpired:
+                findings.append(self.finding("LLM03", title, Status.ERROR, detail="timed out"))
         return findings
 
     def _osv(self) -> list[Finding]:
@@ -35,6 +80,8 @@ class SupplyChainModule(Module):
         proc = run_tool(
             ["osv-scanner", "scan", "source", "--format", "json", "-r", path], self.config.tool_timeout
         )
+        if proc.returncode == OSV_NO_PACKAGES_FOUND:
+            return [self.finding("LLM03", "osv-scanner", Status.SKIPPED, detail="no dependency manifests found")]
         if proc.returncode not in (0, 1):
             return [self.finding("LLM03", "osv-scanner", Status.ERROR, detail=f"exit {proc.returncode}", evidence=proc.stderr)]
         try:
@@ -83,9 +130,10 @@ class SupplyChainModule(Module):
         requirements = self.config.source_path / "requirements.txt"
         if not requirements.exists():
             return []
-        lines = [l.strip() for l in requirements.read_text().splitlines() if l.strip()]
+        lines = requirement_lines(requirements.read_text())
         includes = [l for l in lines if l.startswith(("-r", "-c", "--requirement", "--constraint"))]
-        loose = [l for l in lines if not l.startswith(("#", "-")) and not PINNED.match(l)]
+        candidates = [r for r in map(checkable_requirement, lines) if r]
+        loose = [r for r in candidates if not is_pinned(r)]
         if includes and not loose:
             return [
                 self.finding(

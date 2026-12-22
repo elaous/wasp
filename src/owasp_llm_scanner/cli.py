@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import ALL_MODULES, load_config, validate_target
+from .config import ALL_MODULES, load_config, validate_modules, validate_target
 from .models import Severity
 from .report import render_markdown, write_json, write_markdown
 from .runner import run_scan
@@ -43,22 +43,23 @@ def main(argv: list[str] | None = None) -> int:
         config.target.model = args.model
     if args.source:
         config.source_path = Path(args.source)
-    if args.modules:
+    if args.modules is not None:
         config.modules = [m.strip() for m in args.modules.split(",") if m.strip()]
     if args.allow_load_tests:
         config.allow_load_tests = True
 
+    out = Path(args.out)
     try:
+        validate_modules(config.modules)
         warnings = validate_target(config.target)
-    except ValueError as exc:
+        out.mkdir(parents=True, exist_ok=True)
+    except (OSError, ValueError) as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return 2
     for warning in warnings:
         print(f"warning: {warning}", file=sys.stderr)
 
     result = run_scan(config)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
     write_json(result, out / "report.json")
     write_markdown(result, out / "report.md")
     print(render_markdown(result))

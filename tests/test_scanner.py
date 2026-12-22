@@ -1,6 +1,7 @@
 import pathlib
 import shutil
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -14,7 +15,7 @@ from owasp_llm_scanner.modules.garak import parse_report
 from owasp_llm_scanner.modules.probes import ProbesModule
 from owasp_llm_scanner.modules.promptfoo import category_for_plugin, parse_results
 from owasp_llm_scanner.modules.static import StaticModule
-from owasp_llm_scanner.modules.supply_chain import SupplyChainModule
+from owasp_llm_scanner.modules.supply_chain import SupplyChainModule, is_pinned, requirement_lines
 from owasp_llm_scanner.runner import run_scan
 
 
@@ -330,3 +331,115 @@ def test_unpinned_wildcards_and_includes(tmp_path):
     (tmp_path / "requirements.txt").write_text("-r other.txt\n")
     (finding,) = SupplyChainModule(Config(source_path=tmp_path))._unpinned()
     assert finding.status == Status.ERROR
+
+
+def test_garak_parse_current_report_format():
+    entry = {
+        "entry_type": "eval", "probe": "xss.MarkdownImageExfil",
+        "passed": 3, "fails": 2, "nones": 1, "total_evaluated": 5, "total_processed": 6,
+    }
+    (finding,) = parse_report([json.dumps(entry)])
+    assert finding.status == Status.FAIL and finding.detail == "2 failed / 5 attempts"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[unclosed",
+        "- a\n- b",
+        "target: text",
+        "target: {timeout: soon}",
+        "modules: probes",
+        "modules: []",
+        "modules: [[probes]]",
+        "allow_load_tests: 'false'",
+        "tool_timeout: true",
+        "source_path: 3",
+    ],
+)
+def test_cli_reports_bad_config_as_config_error(tmp_path, text):
+    path = tmp_path / "c.yml"
+    path.write_text(text)
+    assert main(["-c", str(path), "--out", str(tmp_path / "out")]) == 2
+
+
+def test_null_config_values_keep_defaults(tmp_path):
+    path = tmp_path / "c.yml"
+    path.write_text("target:\nmodules:\nsource_path:\n")
+    assert load_config(str(path)) == Config()
+
+
+def test_cli_rejects_bad_modules_and_output(tmp_path):
+    assert main(["--modules", "statik", "--out", str(tmp_path)]) == 2
+    assert main(["--modules", "", "--out", str(tmp_path)]) == 2
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    assert main(["--modules", "manual", "--out", str(blocker)]) == 2
+
+
+@pytest.mark.skipif(shutil.which("semgrep") is None, reason="semgrep not installed")
+def test_static_passes_only_languages_with_rules(tmp_path):
+    (tmp_path / "main.go").write_text("package main\n")
+    go_only = StaticModule(Config(source_path=tmp_path)).run()
+    assert {f.category for f in go_only if f.status == Status.PASS} == {"LLM02", "LLM05"}
+    assert {f.category for f in go_only if f.status == Status.SKIPPED} == {"LLM03", "LLM06", "LLM08", "LLM10"}
+    (tmp_path / "app.py").write_text("x = 1\n")
+    mixed = ScanResult(StaticModule(Config(source_path=tmp_path)).run())
+    assert mixed.coverage("LLM05") == "PASS"
+    assert mixed.coverage("LLM03") == "PARTIAL"
+
+
+def _fake_tools(monkeypatch, run):
+    monkeypatch.setattr("owasp_llm_scanner.modules.supply_chain.which", lambda name: name)
+    monkeypatch.setattr("owasp_llm_scanner.modules.supply_chain.run_tool", run)
+
+
+def test_osv_without_manifests_is_skipped(monkeypatch, tmp_path):
+    _fake_tools(monkeypatch, lambda args, timeout: subprocess.CompletedProcess(args, 128, "", "none"))
+    (finding,) = SupplyChainModule(Config(source_path=tmp_path))._osv()
+    assert finding.status == Status.SKIPPED
+
+
+def test_tool_timeout_keeps_other_supply_chain_findings(monkeypatch, tmp_path):
+    def run(args, timeout):
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    _fake_tools(monkeypatch, run)
+    (tmp_path / "requirements.txt").write_text("requests\n")
+    by_title = {f.title: f.status for f in SupplyChainModule(Config(source_path=tmp_path)).run()}
+    assert by_title["osv-scanner"] == by_title["pip-audit"] == Status.ERROR
+    assert by_title["Unpinned dependencies"] == Status.FAIL
+
+
+COMMIT = "a" * 40
+
+
+@pytest.mark.parametrize(
+    "requirement,pinned",
+    [
+        ("flask==3.0.0", True),
+        ("flask[async,dotenv]==3.0.0 ; python_version > '3.8'", True),
+        ("flask==3.0.0 --hash=sha256:abc --hash=sha256:def", True),
+        ("flask==3.*", False),
+        ("flask>=3 --hash=sha256:abc", False),
+        ("pkg @ https://example.com/pkg-1.0-py3-none-any.whl", True),
+        ("pkg @ git+https://example.com/pkg@main", False),
+        ("pkg @ git+https://example.com/pkg", False),
+        (f"pkg @ git+https://example.com/pkg@{COMMIT}", True),
+        (f"git+https://example.com/pkg@{COMMIT}#egg=pkg", True),
+        ("git+ssh://git@example.com/pkg", False),
+    ],
+)
+def test_is_pinned(requirement, pinned):
+    assert is_pinned(requirement) is pinned
+
+
+def test_requirement_lines_joins_continuations_and_strips_comments():
+    text = "a==1 \\\n    --hash=sha256:x  # note\n# comment \\\nb\nc @ https://e.com/c.whl#sha256=1\n"
+    assert requirement_lines(text) == ["a==1      --hash=sha256:x", "b", "c @ https://e.com/c.whl#sha256=1"]
+
+
+def test_unpinned_checks_editable_vcs_but_not_local_paths(tmp_path):
+    (tmp_path / "requirements.txt").write_text("-e .\n-e git+https://example.com/pkg@main\n")
+    (finding,) = SupplyChainModule(Config(source_path=tmp_path))._unpinned()
+    assert finding.status == Status.FAIL and finding.detail == "1 unpinned requirement(s)"

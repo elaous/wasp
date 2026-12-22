@@ -37,7 +37,8 @@ def parse_report(lines: list[str]) -> list[Finding]:
         category = PROBE_CATEGORY.get(family)
         if not category:
             continue
-        total = int(entry.get("total") or 0)
+        # garak before 0.14 names this field "total".
+        total = int(entry.get("total_evaluated", entry.get("total")) or 0)
         if total <= 0:
             continue
         counts = tally.setdefault(category, [0, 0])

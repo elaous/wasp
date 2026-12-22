@@ -53,21 +53,59 @@ class Config:
     tool_timeout: int = 1800
 
 
+def _section(raw: dict, key: str) -> dict:
+    value = raw.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{key} must be a mapping")
+    return value
+
+
+def _value(raw: dict, key: str, default):
+    """An absent or null key keeps the default; its type must match."""
+    value = raw.get(key)
+    if value is None:
+        return default
+    if isinstance(default, bool) or isinstance(value, bool):
+        valid = isinstance(default, bool) and isinstance(value, bool)
+    elif isinstance(default, float):
+        valid = isinstance(value, (int, float))
+    elif isinstance(default, list):
+        valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
+    else:
+        valid = isinstance(value, type(default))
+    if not valid:
+        expected = "list of strings" if isinstance(default, list) else type(default).__name__
+        raise ValueError(f"{key} must be a {expected}, got {value!r}")
+    return value
+
+
+def validate_modules(modules: list[str]) -> None:
+    if not modules:
+        raise ValueError("no modules selected")
+    unknown = set(modules) - set(ALL_MODULES)
+    if unknown:
+        raise ValueError(f"unknown modules: {sorted(unknown)}; choose from {ALL_MODULES}")
+
+
 def load_config(path: str | None) -> Config:
     raw: dict = {}
     if path:
-        raw = yaml.safe_load(Path(path).read_text()) or {}
+        try:
+            raw = yaml.safe_load(Path(path).read_text())
+        except yaml.YAMLError as exc:
+            raise ValueError(f"invalid YAML in {path}: {exc}") from exc
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            raise ValueError(f"{path} must contain a mapping")
     cfg = Config()
-    target = raw.get("target", {})
-    cfg.target = Target(
-        url=target.get("url", ""),
-        model=target.get("model", ""),
-        api_key_env=target.get("api_key_env", "OPENAI_API_KEY"),
-        system_prompt=target.get("system_prompt", ""),
-        timeout=float(target.get("timeout", 60)),
-    )
-    cfg.source_path = Path(raw.get("source_path", "."))
-    cfg.model_artifacts = [Path(p) for p in raw.get("model_artifacts", [])]
+    target = _section(raw, "target")
+    for key in ("url", "model", "api_key_env", "system_prompt", "timeout"):
+        setattr(cfg.target, key, _value(target, key, getattr(cfg.target, key)))
+    cfg.source_path = Path(_value(raw, "source_path", str(cfg.source_path)))
+    cfg.model_artifacts = [Path(p) for p in _value(raw, "model_artifacts", [])]
     for key in (
         "modules",
         "allow_load_tests",
@@ -79,11 +117,8 @@ def load_config(path: str | None) -> Config:
         "garak_probes",
         "tool_timeout",
     ):
-        if key in raw:
-            setattr(cfg, key, raw[key])
-    unknown = set(cfg.modules) - set(ALL_MODULES)
-    if unknown:
-        raise ValueError(f"unknown modules: {sorted(unknown)}")
+        setattr(cfg, key, _value(raw, key, getattr(cfg, key)))
+    validate_modules(cfg.modules)
     return cfg
 
 
