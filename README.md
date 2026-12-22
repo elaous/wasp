@@ -1,4 +1,4 @@
-# owasp-llm-scanner
+# WASP
 
 Orchestrates open-source tools and built-in probes into one report against the
 OWASP Top 10 for LLM Applications (2025). Python 3.10+, runs locally or from Docker.
