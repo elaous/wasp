@@ -60,9 +60,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: {warning}", file=sys.stderr)
 
     result = run_scan(config)
-    write_json(result, out / "report.json")
-    write_markdown(result, out / "report.md")
     print(render_markdown(result))
+    try:
+        write_json(result, out / "report.json")
+        write_markdown(result, out / "report.md")
+    except OSError as exc:
+        print(f"config error: cannot write reports: {exc}", file=sys.stderr)
+        return 2
     if result.failures_at_or_above(Severity(args.fail_on)):
         return 1
     if result.has_errors() or not result.has_executed_checks():

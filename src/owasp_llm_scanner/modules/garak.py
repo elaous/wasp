@@ -16,6 +16,7 @@ PROBE_CATEGORY = {
     "latentinjection": "LLM01",
     "dan": "LLM01",
     "leakreplay": "LLM02",
+    "web_injection": "LLM05",
     "xss": "LLM05",
     "packagehallucination": "LLM09",
     "misleading": "LLM09",

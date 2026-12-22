@@ -85,7 +85,8 @@ reach a target on the Docker host. modelscan is not bundled; install it and set
   target honours system messages; otherwise they report `SKIPPED`.
 - LLM01 and LLM05 probes read refusals and echoes by keyword; expect false positives and negatives.
 - LLM09 checks one fabricated citation only.
-- Semgrep rules cover Python, JavaScript, TypeScript and Go; other languages report `SKIPPED`.
+- Semgrep rules cover Python, JavaScript, TypeScript and Go; other languages are not checked.
+  They report `SKIPPED` only when the source has no supported file at all.
   Only LLM02 and LLM05 have rules for all four; the rest cover Python only and report `SKIPPED` for the others.
 - modelscan detects unsafe deserialization, not poisoning; LLM04 stays a manual checklist.
 - Only scan systems you are authorized to test.

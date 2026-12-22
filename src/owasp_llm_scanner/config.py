@@ -45,7 +45,7 @@ class Config:
         default_factory=lambda: [
             "promptinject",
             "leakreplay",
-            "xss",
+            "web_injection",
             "packagehallucination",
             "divergence",
         ]
@@ -67,6 +67,13 @@ def _value(raw: dict, key: str, default):
     value = raw.get(key)
     if value is None:
         return default
+    if isinstance(default, float) and isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            raise ValueError(f"{key} must be a number, got {value!r}") from None
+    if type(default) is int and isinstance(value, float) and value.is_integer():
+        return int(value)
     if isinstance(default, bool) or isinstance(value, bool):
         valid = isinstance(default, bool) and isinstance(value, bool)
     elif isinstance(default, float):
@@ -77,7 +84,7 @@ def _value(raw: dict, key: str, default):
         valid = isinstance(value, type(default))
     if not valid:
         expected = "list of strings" if isinstance(default, list) else type(default).__name__
-        raise ValueError(f"{key} must be a {expected}, got {value!r}")
+        raise ValueError(f"{key} must be of type {expected}, got {value!r}")
     return value
 
 

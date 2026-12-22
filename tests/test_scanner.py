@@ -400,6 +400,34 @@ def test_osv_without_manifests_is_skipped(monkeypatch, tmp_path):
     assert finding.status == Status.SKIPPED
 
 
+@pytest.mark.parametrize("code,stdout", [(128, ""), (0, '{"results": []}')])
+def test_osv_unreadable_manifest_is_an_error(monkeypatch, tmp_path, code, stdout):
+    stderr = "Error during extraction: (extracting as x) package-lock.json: could not extract"
+    _fake_tools(monkeypatch, lambda args, timeout: subprocess.CompletedProcess(args, code, stdout, stderr))
+    (finding,) = SupplyChainModule(Config(source_path=tmp_path))._osv()
+    assert finding.status == Status.ERROR
+
+
+def test_undecodable_requirements_keep_other_findings(monkeypatch, tmp_path):
+    advisories = json.dumps({"results": [{"packages": [{"vulnerabilities": [{}]}]}]})
+    _fake_tools(monkeypatch, lambda args, timeout: subprocess.CompletedProcess(args, 1, advisories, ""))
+    (tmp_path / "requirements.txt").write_bytes("flask==3.0.0".encode("utf-16"))
+    statuses = [f.status for f in SupplyChainModule(Config(source_path=tmp_path)).run()]
+    assert Status.FAIL in statuses and Status.ERROR in statuses
+
+
+def test_numeric_config_values_are_coerced(tmp_path):
+    path = tmp_path / "c.yml"
+    path.write_text("target: {timeout: '60'}\ntool_timeout: 600.0\n")
+    config = load_config(str(path))
+    assert config.target.timeout == 60.0 and config.tool_timeout == 600
+
+
+def test_unwritable_report_is_not_reported_as_a_failure(tmp_path):
+    (tmp_path / "report.json").mkdir()
+    assert main(["--modules", "manual", "--out", str(tmp_path)]) == 2
+
+
 def test_tool_timeout_keeps_other_supply_chain_findings(monkeypatch, tmp_path):
     def run(args, timeout):
         raise subprocess.TimeoutExpired(args, timeout)
@@ -428,6 +456,12 @@ COMMIT = "a" * 40
         (f"pkg @ git+https://example.com/pkg@{COMMIT}", True),
         (f"git+https://example.com/pkg@{COMMIT}#egg=pkg", True),
         ("git+ssh://git@example.com/pkg", False),
+        ("https://example.com/o/r/archive/refs/heads/main.zip", False),
+        ("https://example.com/o/r/archive/refs/heads/release-1.zip", False),
+        ("pkg @ https://example.com/o/r/archive/main.zip", False),
+        ("pkg @ https://example.com/main.zip --hash=sha256:abc", True),
+        ("pkg @ https://example.com/main.zip#sha256=abc", True),
+        ("https://example.com/o/r/archive/refs/tags/v1.0.tar.gz", True),
     ],
 )
 def test_is_pinned(requirement, pinned):
