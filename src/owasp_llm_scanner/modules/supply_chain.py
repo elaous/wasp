@@ -13,7 +13,57 @@ MODELSCAN_SEVERITY = {
     "MEDIUM": Severity.MEDIUM,
     "LOW": Severity.LOW,
 }
-PINNED = re.compile(r"^[A-Za-z0-9_.\-\[\]]+\s*(==\s*[A-Za-z0-9_.!+\-]+|@\s*\S+)\s*(;.*)?$")
+OSV_NO_PACKAGES_FOUND = 128
+OSV_EXTRACTION_ERROR = "Error during extraction"
+PINNED_VERSION = re.compile(r"^[A-Za-z0-9_.\-]+\s*(\[[^\]]*\])?\s*={2,3}\s*[A-Za-z0-9_.!+\-]+\s*(;.*)?$")
+DIRECT_REFERENCE = re.compile(r"^(?:[A-Za-z0-9_.\-]+\s*(?:\[[^\]]*\])?\s*@\s*)?((?:[a-z]+\+)?[a-z]+://\S+)\s*(;.*)?$")
+VERSIONED_FILE = re.compile(r"\d[^/]*$")
+HASH_FRAGMENT = re.compile(r"#(.*&)?(sha256|sha384|sha512)=")
+VCS_COMMIT = re.compile(r"@[0-9a-f]{40}(#.*)?$")
+COMMENT = re.compile(r"(^|\s+)#.*$")
+REQUIREMENT_OPTIONS = re.compile(r"\s--\S.*$")
+EDITABLE = re.compile(r"^(?:-e|--editable)[\s=]+")
+
+
+def requirement_lines(text: str) -> list[str]:
+    """Joins continuations as pip does: a comment line always ends one."""
+    joined, pending = [], ""
+    for line in text.splitlines():
+        is_comment = line.lstrip().startswith("#")
+        if line.endswith("\\") and not is_comment:
+            pending += line[:-1] + " "
+            continue
+        joined.append(pending + (" " if is_comment else "") + line)
+        pending = ""
+    joined.append(pending)
+    return [line for line in (COMMENT.sub("", j).strip() for j in joined) if line]
+
+
+def _is_pinned_url(url: str, has_hash: bool) -> bool:
+    if "+" in url.split("://", 1)[0]:
+        return bool(VCS_COMMIT.search(url))
+    if has_hash or HASH_FRAGMENT.search(url):
+        return True
+    path = re.split(r"[?#]", url, maxsplit=1)[0]
+    return "/refs/heads/" not in path and bool(VERSIONED_FILE.search(path))
+
+
+def is_pinned(requirement: str) -> bool:
+    has_hash = " --hash" in requirement
+    requirement = REQUIREMENT_OPTIONS.sub("", requirement).strip()
+    reference = DIRECT_REFERENCE.match(requirement)
+    if reference:
+        return _is_pinned_url(reference.group(1), has_hash)
+    return bool(PINNED_VERSION.match(requirement))
+
+
+def checkable_requirement(line: str) -> str | None:
+    """None for pip options and local editable installs, which have no version."""
+    editable = EDITABLE.match(line)
+    if editable:
+        target = line[editable.end():]
+        return target if "://" in target else None
+    return None if line.startswith("-") else line
 
 
 class SupplyChainModule(Module):
@@ -22,10 +72,18 @@ class SupplyChainModule(Module):
 
     def run(self) -> list[Finding]:
         findings = []
-        findings += self._osv()
-        findings += self._pip_audit()
-        findings += self._unpinned()
-        findings += self._modelscan()
+        for title, check in (
+            ("osv-scanner", self._osv),
+            ("pip-audit", self._pip_audit),
+            ("Unpinned dependencies", self._unpinned),
+            ("Model artifact scan", self._modelscan),
+        ):
+            try:
+                findings += check()
+            except subprocess.TimeoutExpired:
+                findings.append(self.finding("LLM03", title, Status.ERROR, detail="timed out"))
+            except Exception as exc:  # noqa: BLE001
+                findings.append(self.finding("LLM03", title, Status.ERROR, detail=repr(exc)))
         return findings
 
     def _osv(self) -> list[Finding]:
@@ -35,6 +93,9 @@ class SupplyChainModule(Module):
         proc = run_tool(
             ["osv-scanner", "scan", "source", "--format", "json", "-r", path], self.config.tool_timeout
         )
+        unreadable = OSV_EXTRACTION_ERROR in proc.stderr
+        if proc.returncode == OSV_NO_PACKAGES_FOUND and not unreadable:
+            return [self.finding("LLM03", "osv-scanner", Status.SKIPPED, detail="no dependency manifests found")]
         if proc.returncode not in (0, 1):
             return [self.finding("LLM03", "osv-scanner", Status.ERROR, detail=f"exit {proc.returncode}", evidence=proc.stderr)]
         try:
@@ -42,6 +103,8 @@ class SupplyChainModule(Module):
         except json.JSONDecodeError:
             return [self.finding("LLM03", "osv-scanner", Status.ERROR, detail="unparseable output", evidence=proc.stderr)]
         count = sum(len(p.get("vulnerabilities") or []) for r in results for p in r.get("packages") or [])
+        if unreadable and not count:
+            return [self.finding("LLM03", "osv-scanner", Status.ERROR, detail="some manifests could not be read", evidence=proc.stderr[-500:])]
         return [
             self.finding(
                 "LLM03",
@@ -83,9 +146,10 @@ class SupplyChainModule(Module):
         requirements = self.config.source_path / "requirements.txt"
         if not requirements.exists():
             return []
-        lines = [l.strip() for l in requirements.read_text().splitlines() if l.strip()]
+        lines = requirement_lines(requirements.read_text())
         includes = [l for l in lines if l.startswith(("-r", "-c", "--requirement", "--constraint"))]
-        loose = [l for l in lines if not l.startswith(("#", "-")) and not PINNED.match(l)]
+        candidates = [r for r in map(checkable_requirement, lines) if r]
+        loose = [r for r in candidates if not is_pinned(r)]
         if includes and not loose:
             return [
                 self.finding(

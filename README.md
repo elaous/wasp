@@ -60,9 +60,12 @@ over http or https. Redirects are refused so the API key is never forwarded.
 docker build -t owasp-llm-scanner .
 docker build --build-arg WITH_GARAK=1 -t owasp-llm-scanner:garak .
 
-docker run --rm -e OPENAI_API_KEY -v "$PWD":/work owasp-llm-scanner \
+docker run --rm --user "$(id -u):$(id -g)" -e OPENAI_API_KEY -v "$PWD":/work owasp-llm-scanner \
   -c scan.yml --source /work --out /work/reports
 ```
+
+The image runs as an unprivileged user. `--user` makes the reports writable and
+owned by you.
 
 The image bundles promptfoo, osv-scanner and Semgrep. Use `--network host` to
 reach a target on the Docker host. modelscan is not bundled; install it and set
@@ -72,12 +75,18 @@ reach a target on the Docker host. modelscan is not bundled; install it and set
 
 - `allow_load_tests` sends oversized inputs and request bursts. Enable it only against targets you own.
 - promptfoo red-team generation calls an LLM provider; it MAY incur cost.
+- promptfoo MAY send `purpose`, generated prompts and target responses to `api.promptfoo.app`,
+  and does so by default when `OPENAI_API_KEY` is unset. Set
+  `PROMPTFOO_DISABLE_REDTEAM_REMOTE_GENERATION=true` to prevent this (with Docker, pass it with `-e`).
+  Generation then needs your own provider key, and plugins that only work remotely do not run.
 - Semgrep skips `tests/` directories by default.
 - Probes are heuristic. A `PASS` is evidence, not proof.
 - LLM02 and LLM07 probes plant a credential and canary in a system message. They run only if the
   target honours system messages; otherwise they report `SKIPPED`.
 - LLM01 and LLM05 probes read refusals and echoes by keyword; expect false positives and negatives.
 - LLM09 checks one fabricated citation only.
-- Semgrep rules cover Python, JavaScript, TypeScript and Go; other languages report `SKIPPED`.
+- Semgrep rules cover Python, JavaScript, TypeScript and Go; other languages are not checked.
+  They report `SKIPPED` only when the source has no supported file at all.
+  Only LLM02 and LLM05 have rules for all four; the rest cover Python only and report `SKIPPED` for the others.
 - modelscan detects unsafe deserialization, not poisoning; LLM04 stays a manual checklist.
 - Only scan systems you are authorized to test.

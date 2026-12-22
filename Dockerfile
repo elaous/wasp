@@ -18,5 +18,9 @@ COPY src ./src
 RUN pip install --no-cache-dir ".[static]" \
  && if [ "$WITH_GARAK" = "1" ]; then pip install --no-cache-dir ".[garak]"; fi
 WORKDIR /work
+RUN chown node:node /work
+# Writable for any --user; tools keep caches in HOME.
+ENV HOME=/tmp
+USER node
 ENTRYPOINT ["owasp-llm-scan"]
 CMD ["--help"]

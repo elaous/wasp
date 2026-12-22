@@ -5,12 +5,35 @@ import subprocess
 from importlib import resources
 from pathlib import Path
 
+import yaml
+
 from ..models import Finding, Severity, Status
 from .base import Module, run_tool, which
 
 SEMGREP_SEVERITY = {"ERROR": Severity.HIGH, "WARNING": Severity.MEDIUM, "INFO": Severity.LOW}
 RULE_CATEGORIES = ("LLM02", "LLM03", "LLM05", "LLM06", "LLM08", "LLM10")
-SUPPORTED_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".go"}
+SUFFIX_LANGUAGE = {
+    ".py": "python",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
+    ".go": "go",
+}
+
+
+def languages_by_category(rules: str) -> dict[str, set[str]]:
+    languages: dict[str, set[str]] = {category: set() for category in RULE_CATEGORIES}
+    for rule in yaml.safe_load(rules)["rules"]:
+        covered = set(rule["languages"])
+        if "generic" in covered:
+            covered = set(SUFFIX_LANGUAGE.values())
+        languages[rule["metadata"]["owasp"]] |= covered
+    return languages
 
 
 class StaticModule(Module):
@@ -40,7 +63,8 @@ class StaticModule(Module):
         if fatal:
             return self._all_categories("semgrep reported errors", Status.ERROR, str(fatal[0].get("message", "")))
         scanned = (payload.get("paths") or {}).get("scanned") or []
-        analysed = any(Path(p).suffix in SUPPORTED_SUFFIXES for p in scanned)
+        present = {SUFFIX_LANGUAGE[s] for s in (Path(p).suffix for p in scanned) if s in SUFFIX_LANGUAGE}
+        languages = languages_by_category(rules.read_text())
         results = payload.get("results") or []
         findings: list[Finding] = []
         hit_categories = set()
@@ -63,9 +87,19 @@ class StaticModule(Module):
         for category in RULE_CATEGORIES:
             if category in hit_categories:
                 continue
-            if analysed:
-                findings.append(self.finding(category, "No static rule matches", Status.PASS))
-            else:
+            covered = present & languages[category]
+            uncovered = present - languages[category]
+            if covered:
+                findings.append(
+                    self.finding(category, "No static rule matches", Status.PASS,
+                                 detail=f"Checked: {', '.join(sorted(covered))}")
+                )
+            if uncovered:
+                findings.append(
+                    self.finding(category, "No static rules for some languages", Status.SKIPPED,
+                                 detail=f"Not checked: {', '.join(sorted(uncovered))}")
+                )
+            if not present:
                 findings.append(
                     self.finding(category, "No supported source files scanned", Status.SKIPPED,
                                  detail="Rules cover Python, JavaScript, TypeScript and Go")
