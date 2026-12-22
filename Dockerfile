@@ -2,7 +2,7 @@ FROM golang:1.24-bookworm AS osv
 ENV GOTOOLCHAIN=auto
 RUN go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
 
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 ARG WITH_GARAK=0
 ARG PROMPTFOO_VERSION=0.126.0
 RUN apt-get update \
