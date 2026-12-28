@@ -95,10 +95,13 @@ jobs:
           path: release-assets
       - name: Check existing tag
         run: |
-          existing=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$VERSION" --jq .sha 2>/dev/null) || existing=
-          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
-            echo "$VERSION exists at $existing, not $GITHUB_SHA" >&2
-            exit 1
+          found=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/$VERSION" --jq ".[] | select(.ref == \"refs/tags/$VERSION\") | .ref")
+          if [ -n "$found" ]; then
+            existing=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/$VERSION" --jq .sha)
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "$VERSION exists at $existing, not $GITHUB_SHA" >&2
+              exit 1
+            fi
           fi
       - name: Publish release
         run: |
@@ -110,7 +113,9 @@ jobs:
               --title "$VERSION" --generate-notes
           else
             if [ "${#assets[@]}" -gt 0 ]; then
-              gh release upload "$VERSION" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+              clobber=()
+              if [ "$draft" = true ]; then clobber=(--clobber); fi
+              gh release upload "$VERSION" "${assets[@]}" --repo "$GITHUB_REPOSITORY" "${clobber[@]}"
             fi
             if [ "$draft" = true ]; then
               gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft=false
